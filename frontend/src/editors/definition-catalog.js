@@ -224,8 +224,11 @@ const TYPE_SET = {
       template: [{ type: "string" }],
       enter: {
         role: "array",
-        item: { role: "field", allowMulti: true },
-        scaffolds: [{ label: "string", detail: "Field type", template: { type: "string" } }],
+        item: { role: "field", inTypeSet: true },
+        scaffolds: [
+          { label: "string", detail: "Field type", template: { type: "string" } },
+          { label: "vector", detail: "BSON vector with inferred dimensions", template: { type: "vector", similarity: "cosine" } },
+        ],
       },
     },
   },
@@ -265,6 +268,29 @@ const VECTOR_SIMILARITY = {
   detail: "Similarity",
 };
 
+const VECTOR_DIMENSIONS = { ...NUMBER, required: true, range: [1, 8192], detail: "Vector dimensions" };
+const VECTOR_QUANTIZATION = { kind: "enum", values: ["none", "scalar", "binary"], detail: "Quantization" };
+
+function vectorOptions(search, inTypeSet) {
+  const shared = { similarity: VECTOR_SIMILARITY, quantization: VECTOR_QUANTIZATION };
+  if (inTypeSet) {
+    return {
+      ...shared,
+      numDimensions: { ...VECTOR_DIMENSIONS, required: false, detail: "Vector dimensions (inferred if omitted)" },
+    };
+  }
+  return {
+    ...shared,
+    numDimensions: VECTOR_DIMENSIONS,
+    ...(search
+      ? { bsonVectorOnly: { ...BOOL, detail: "Index BSON vectors only" } }
+      : { path: { ...PATH, required: true } }),
+    engine: { kind: "enum", values: ["custom", "lucene"], detail: "Vector engine" },
+    indexingMethod: { kind: "enum", values: ["flat", "hnsw"], detail: "Indexing method" },
+    hnswOptions: HNSW,
+  };
+}
+
 function stringOptions(allowMulti) {
   const options = {
     analyzer: ANALYZER_NAME,
@@ -279,7 +305,7 @@ function stringOptions(allowMulti) {
   return options;
 }
 
-function optionsFor(type, allowMulti) {
+function optionsFor(type, allowMulti, search, inTypeSet) {
   switch (type) {
     case "string":
       return stringOptions(allowMulti);
@@ -322,15 +348,7 @@ function optionsFor(type, allowMulti) {
         similarity: VECTOR_SIMILARITY,
       };
     case "vector":
-      return {
-        path: { ...PATH, required: true },
-        numDimensions: { ...NUMBER, required: true, range: [1, 8192], detail: "Vector dimensions" },
-        similarity: VECTOR_SIMILARITY,
-        quantization: { kind: "enum", values: ["none", "scalar", "binary"], detail: "Quantization" },
-        engine: { kind: "enum", values: ["custom", "lucene"], detail: "Vector engine" },
-        indexingMethod: { kind: "enum", values: ["flat", "hnsw"], detail: "Indexing method" },
-        hnswOptions: HNSW,
-      };
+      return vectorOptions(search, inTypeSet);
     case "filter":
       return { path: { ...PATH, required: true } };
     default:
@@ -338,17 +356,18 @@ function optionsFor(type, allowMulti) {
   }
 }
 
-function fieldSchema(node, search, allowMulti) {
+function fieldSchema(node, search, { allowMulti = true, inTypeSet = false }) {
   const allowed = search ? SEARCH_FIELD_TYPES : VECTOR_FIELD_TYPES;
+  const types = search && allowMulti ? [...allowed, "vector"] : allowed;
   const type = stringField(node, "type");
-  const known = type && allowed.includes(type);
+  const known = types.includes(type);
   return {
     role: "keys",
     loose: !known,
     fieldType: known ? type : "",
     keySpecs: {
-      type: { kind: "enum", values: allowed, required: true, strict: true, detail: "Field type" },
-      ...(known ? optionsFor(type, allowMulti) : {}),
+      type: { kind: "enum", values: types, required: true, strict: true, detail: "Field type" },
+      ...(known ? optionsFor(type, allowMulti, search, inTypeSet) : {}),
     },
   };
 }
@@ -439,11 +458,7 @@ function descend(node, part) {
 
 function step(schema, part, node) {
   if (!schema || schema.role === "unknown") return UNKNOWN;
-  if (schema.role === "array") {
-    const item = schema.item || UNKNOWN;
-    if (item.role === "field") return { role: "field", allowMulti: item.allowMulti !== false };
-    return item;
-  }
+  if (schema.role === "array") return schema.item || UNKNOWN;
   if (schema.role !== "keys" || typeof part === "number") return UNKNOWN;
   const spec = schema.keySpecs?.[part];
   if (spec?.enter) return spec.enter;
@@ -465,7 +480,7 @@ export function locate(mode, objectPath, doc) {
     node = descend(node, part);
     schema = step(schema, part, node);
     if (!schema || schema.role === "unknown") return UNKNOWN;
-    if (schema.role === "field") schema = fieldSchema(node, search, schema.allowMulti !== false);
+    if (schema.role === "field") schema = fieldSchema(node, search, schema);
   }
   return schema;
 }

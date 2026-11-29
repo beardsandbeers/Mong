@@ -235,6 +235,39 @@ test("lint checks vector dimensions, candidate counts, and filter fields", () =>
   assert.equal(okFilter.some((message) => message.includes("filter")), false);
 });
 
+test("stream completions offer JSON booleans and automatic routing", () => {
+  const vector = model({ mode: "vector", indexId: "idx-vector" });
+  const result = queryCompletion({ ...withCursor('{ "stream": "|" }'), explicit: true }, vector);
+  assert.deepEqual(result?.options.map(({ insert, quote }) => [insert, quote]), [
+    [true, false], [false, false], ["auto", true],
+  ]);
+  const nested = queryCompletion({ ...withCursor('{ "vectorSearch": { "|" } }'), explicit: true }, model());
+  assert.ok(labels(nested).includes("stream"));
+});
+
+test("a limit is optional for forced streaming in both vector query forms", () => {
+  const base = { path: "embedding", queryVector: [0.1, 0.2, 0.3] };
+  const forms = [
+    [(options) => options, model({ mode: "vector", indexId: "idx-vector" })],
+    [(options) => ({ vectorSearch: options }), model({ mappings: {
+      "idx-search": { fields: { embedding: { type: "vector", numDimensions: 3 } } },
+    } })],
+  ];
+  for (const [wrap, queryModel] of forms) {
+    const lint = (options) => messages(JSON.stringify(wrap({ ...base, ...options })), queryModel);
+    assert.deepEqual(lint({ stream: true }), []);
+    assert.deepEqual(lint({ stream: { lookaheadHits: 32 } }), []);
+    assert.deepEqual(lint({ stream: true, limit: 10 }), []);
+    assert.deepEqual(lint({ stream: "auto", limit: 10 }), []);
+    assert.deepEqual(lint({ stream: false, exact: true, limit: 10 }), []);
+    for (const options of [{}, { stream: false }, { stream: "auto" }]) {
+      assert.deepEqual(lint(options), ['Missing required option "limit"']);
+    }
+    assert.match(lint({ stream: true, exact: true, limit: 10 })[0], /requires approximate/);
+    assert.match(lint({ stream: "true", limit: 10 })[0], /must be a boolean/);
+  }
+});
+
 test("opportunities_search mapping offers account_id for equals only", () => {
   const opportunities = model({
     indexes: [{

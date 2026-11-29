@@ -95,6 +95,7 @@ function walkMapping(fields, prefix, mapped) {
       const container = CONTAINER_TYPES.has(spec.type);
       addType(mapped, path, spec.type, {
         multis,
+        numDimensions: spec.type === "knnVector" ? spec.dimensions : spec.numDimensions,
         childDynamic: container ? (spec.dynamic === undefined ? false : spec.dynamic) : undefined,
       });
       if (container) walkMapping(spec.fields, path, mapped);

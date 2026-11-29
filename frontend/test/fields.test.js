@@ -82,6 +82,24 @@ test("vector definitions keep dimensions and filter fields", () => {
   assert.deepEqual(index.suggest(["vector"]).map((field) => field.path), ["embedding"]);
 });
 
+test("Search vector completions use dimensions from configured and exported mappings", () => {
+  const index = FieldIndex.compile({
+    mappings: { fields: { configured: { type: "vector", numDimensions: 3 } } },
+  }).applyObserved({
+    fields: {
+      "a.b": { type: "vector", numDimensions: 8, bsonVectorOnly: true },
+      a: { type: "document", fields: { b: { type: "string" } } },
+    },
+  });
+
+  assert.equal(index.lookup("configured").numDimensions, 3);
+  assert.deepEqual([...index.lookup("a.b").types], ["vector", "string"]);
+  assert.deepEqual(index.suggest(["vector"]).map(({ path, numDimensions }) => [path, numDimensions]), [
+    ["a.b", 8],
+    ["configured", 3],
+  ]);
+});
+
 test("observed mappings add indexed fields and close dynamic mappings", () => {
   const index = FieldIndex.compile({
     mappings: { dynamic: true, fields: { account_id: { type: "token" } } },

@@ -52,6 +52,23 @@ const FUZZY = leafObject({
   maxExpansions: NUMBER,
 });
 
+const VECTOR_STREAM = {
+  ...leafObject({
+    initialScoreBudget: NUMBER,
+    lookaheadHits: NUMBER,
+    warmupVisits: NUMBER,
+    warmupWidth: NUMBER,
+    refillEvery: NUMBER,
+    refillExpansions: NUMBER,
+    maxCachedNodes: NUMBER,
+    rescoreAll: BOOL,
+  }),
+  kind: "stream",
+  values: [true, false, "auto"],
+  template: true,
+  detail: "Resume vector search across pages",
+};
+
 function withScore(options) {
   return { score: SCORE, ...options };
 }
@@ -321,6 +338,7 @@ export const OPERATORS = {
     limit: { ...NUMBER, required: true, template: 10 },
     numCandidates: { ...NUMBER, template: 50 },
     exact: BOOL,
+    stream: VECTOR_STREAM,
     filter: {
       kind: "operator",
       enter(parent) {
@@ -526,6 +544,7 @@ const VECTOR_ROOT = {
     filter: VECTOR_FILTER,
     parentFilter: VECTOR_FILTER,
     exact: { ...BOOL, detail: "Exact nearest neighbour" },
+    stream: VECTOR_STREAM,
     returnStoredSource: { ...BOOL, detail: "Return stored source documents" },
   },
 };

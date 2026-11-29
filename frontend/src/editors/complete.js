@@ -145,14 +145,14 @@ function valueCompletions(spec, schema, ctx, fields, mode, model) {
       quote: true,
     }));
   }
-  if (spec.kind === "enum") {
+  if (spec.kind === "enum" || spec.kind === "stream") {
     return spec.values.map((value) => ({
       label: String(value),
       detail: "option",
       type: "enum",
       applyKind: "value",
       insert: value,
-      quote: typeof value !== "number",
+      quote: typeof value === "string",
     }));
   }
   if (spec.kind === "boolean") {

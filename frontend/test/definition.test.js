@@ -57,7 +57,7 @@ test("field type values depend on the index kind", () => {
   }`));
   assert.equal(searchTypes.includes("string"), true);
   assert.equal(searchTypes.includes("knnVector"), true);
-  assert.equal(searchTypes.includes("vector"), false);
+  assert.equal(searchTypes.includes("vector"), true);
 
   const vectorTypes = labels(complete(
     '{ "fields": [ { "type": "|" } ] }',
@@ -74,6 +74,31 @@ test("field type values depend on the index kind", () => {
   assert.equal(vectorKeys.includes("numDimensions"), true);
   assert.equal(vectorKeys.includes("similarity"), true);
   assert.equal(vectorKeys.includes("quantization"), true);
+});
+
+test("Search type sets allow inferred vector dimensions and exports allow BSON-only fields", () => {
+  const typeSetKeys = labels(complete(`{
+    "typeSets": [{ "name": "embeddings", "types": [{ "type": "vector", "|" }] }]
+  }`));
+  assert.deepEqual(typeSetKeys.sort(), ["numDimensions", "quantization", "similarity"]);
+
+  const dynamic = {
+    mappings: { dynamic: { typeSet: "embeddings" } },
+    typeSets: [{ name: "embeddings", types: [{ type: "vector", similarity: "cosine", quantization: "scalar" }] }],
+  };
+  assert.deepEqual(issues(JSON.stringify(dynamic)), []);
+
+  const vector = dynamic.typeSets[0].types[0];
+  vector.numDimensions = 3;
+  vector.quantization = "binary";
+  assert.deepEqual(errors(JSON.stringify(dynamic)), ['"numDimensions" must be a multiple of 8 for binary quantization']);
+
+  const exported = {
+    mappings: { dynamic: false, fields: {
+      "a.b": { type: "vector", bsonVectorOnly: true, numDimensions: 8, similarity: "cosine", quantization: "binary" },
+    } },
+  };
+  assert.deepEqual(issues(JSON.stringify(exported)), []);
 });
 
 test("analyzer, type set, and field path values come from the definition and the index", () => {
@@ -112,9 +137,13 @@ test("lint rejects definitions mongot rejects and warns on unknown keys", () => 
     true,
   );
   assert.equal(
-    errors('{ "mappings": { "fields": { "v": { "type": "vector" } } } }')
+    errors('{ "mappings": { "fields": { "v": { "type": "filter" } } } }')
       .some((message) => message.includes("not valid on a search index")),
     true,
+  );
+  assert.deepEqual(
+    errors('{ "mappings": { "fields": { "v": { "type": "vector", "similarity": "cosine" } } } }'),
+    ['Missing required option "numDimensions"'],
   );
   assert.equal(
     errors('{ "fields": [{ "type": "vector", "path": "embedding", "similarity": "cosine" }] }', model({ mode: "VECTOR_SEARCH" }))

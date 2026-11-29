@@ -82,6 +82,14 @@ function lintGrams(obj, diags) {
   }
 }
 
+function lintBinaryQuantization(obj, diags) {
+  if (!obj.properties.some((item) => item.key === "quantization" && item.value?.value === "binary")) return;
+  const dimensions = obj.properties.find((item) => item.key === "numDimensions" && item.value?.kind === "number")?.value;
+  if (dimensions && Number.isInteger(dimensions.value) && dimensions.value % 8 !== 0) {
+    diags.push(diag(dimensions.from, dimensions.to, "error", '"numDimensions" must be a multiple of 8 for binary quantization'));
+  }
+}
+
 function lintSort(prop, value, root, diags) {
   const fields = mappedFields(root).filter((field) => field.path === prop.key);
   if (!fields.length) {
@@ -236,6 +244,7 @@ function lintObject(obj, schema, mode, path, root, diags) {
     }
   }
   if (schema.fieldType === "autocomplete") lintGrams(obj, diags);
+  if (schema.fieldType === "vector") lintBinaryQuantization(obj, diags);
 }
 
 function lintNode(node, mode, path, root, diags) {

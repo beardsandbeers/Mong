@@ -79,6 +79,8 @@ function shapeOk(value, spec) {
       return value.kind === "boolean";
     case "enum":
       return (value.kind === "string" || value.kind === "number") && spec.values.includes(value.value);
+    case "stream":
+      return value.kind === "object" || spec.values.includes(value.value);
     case "array":
     case "operators":
       return value.kind === "array";
@@ -112,6 +114,8 @@ function expectedPhrase(spec) {
       return "a boolean";
     case "enum":
       return `one of ${spec.values.join(", ")}`;
+    case "stream":
+      return 'a boolean, "auto", or an options object';
     case "array":
     case "operators":
       return "an array";
@@ -301,10 +305,18 @@ function lintObject(obj, schema, mode, path, model, fields, diags, doc, localInd
     lintProperty(prop, spec, schema, mode, path, model, propFields, diags, doc, localIndexName);
   }
 
+  const vectorSearch = (mode === "vector" && path.length === 0) || schema.operator === "vectorSearch";
+  const stream = vectorSearch ? obj.properties.find((prop) => prop.key === "stream")?.value : null;
+  const forcedStream = stream?.value === true || stream?.kind === "object";
   for (const [key, spec] of Object.entries(schema.keySpecs || {})) {
+    if (key === "limit" && forcedStream) continue;
     if (spec.required && !seen.has(key)) {
       diags.push(diag(obj.from, Math.min(obj.from + 1, obj.to), "error", `Missing required option "${key}"`));
     }
+  }
+  if (forcedStream || stream?.value === "auto") {
+    const exact = obj.properties.find((prop) => prop.key === "exact" && prop.value?.value === true)?.value;
+    if (exact) diags.push(diag(exact.from, exact.to, "error", "Streaming requires approximate vector search"));
   }
   const requireAny = schema.operatorDef?.requireAny;
   if (requireAny && !requireAny.some((key) => seen.has(key))) {
@@ -315,9 +327,8 @@ function lintObject(obj, schema, mode, path, model, fields, diags, doc, localInd
   }
   lintMulti(obj, schema, fields, diags);
   lintAnalyzed(obj, schema, fields, diags);
-  if (mode === "vector" && path.length === 0) lintVectorBounds(obj, fields, diags, "path", "queryVector");
+  if (vectorSearch) lintVectorBounds(obj, fields, diags, "path", "queryVector");
   if (schema.operator === "knnBeta") lintVectorBounds(obj, fields, diags, "path", "vector");
-  if (schema.operator === "vectorSearch") lintVectorBounds(obj, fields, diags, "path", "queryVector");
 }
 
 function lintProperty(prop, spec, schema, mode, path, model, fields, diags, doc, localIndexName) {
