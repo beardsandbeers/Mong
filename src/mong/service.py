@@ -290,6 +290,7 @@ class MongotService:
         *,
         refresh: bool = False,
         generation_id: str = "",
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         with create_client() as client:
             stats = client.get_index_stats(
@@ -297,7 +298,8 @@ class MongotService:
                     index_id=index_id,
                     generation_id=generation_id,
                     refresh=refresh,
-                )
+                ),
+                timeout=timeout,
             )
         return message_to_dict(stats)
 

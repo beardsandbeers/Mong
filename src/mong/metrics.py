@@ -70,6 +70,8 @@ DELETED_RATIO_MIN_DOCS = 1000
 LAG_WARNING_MS = 10_000
 ALERT_WINDOW_SECONDS = 300
 QUEUED_SAMPLES = 3
+SNAPSHOT_INTERVAL = 30.0
+SNAPSHOTS_PER_SAMPLE = 4
 
 
 def _number(value: Any) -> float | None:
@@ -425,13 +427,16 @@ class MetricsSampler:
         fetch_status: Callable[[], dict[str, Any]],
         *,
         fetch_indexes: Callable[[], list[dict[str, Any]]] | None = None,
+        fetch_index_stats: Callable[[str, str], dict[str, Any]] | None = None,
         interval: float = 5.0,
         capacity: int = 720,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._fetch = fetch_status
         self._fetch_indexes = fetch_indexes
+        self._fetch_index_stats = fetch_index_stats
         self._definitions: dict[tuple[str, Any], Any] = {}
+        self._index_snapshots: dict[tuple[str, str, int], tuple[float, dict[str, Any]]] = {}
         self.interval = interval
         self._clock = clock
         self._samples: deque[dict[str, Any]] = deque(maxlen=capacity)
@@ -510,8 +515,53 @@ class MetricsSampler:
             if index.get("definition") is None:
                 index["definition"] = self._definitions.get((index.get("index_id"), index.get("desired_revision")))
 
+    def _fill_index_gauges(self, status: dict[str, Any], raw: dict[str, Any], now: float) -> None:
+        """Fill missing gauges from live-generation snapshots, with a bounded refresh per sample."""
+        fetch = self._fetch_index_stats
+        if fetch is None:
+            return
+
+        missing = {}
+        for index in status.get("indexes", []):
+            index_id, generation = index.get("index_id"), index.get("generation_id")
+            if not index_id or not generation or not index.get("queryable"):
+                continue
+            gauges = raw["indexes"][index_id]["gauges"]
+            if "documents" not in gauges or "size_bytes" not in gauges:
+                missing[(index_id, generation, index.get("active_revision", 0))] = gauges
+
+        snapshots = {key: entry for key, entry in self._index_snapshots.items() if key in missing}
+        due = sorted(missing, key=lambda key: snapshots.get(key, (-math.inf, {}))[0])
+        for key in due[:SNAPSHOTS_PER_SAMPLE]:
+            if key in snapshots and now - snapshots[key][0] < SNAPSHOT_INTERVAL:
+                break
+            index_id, generation, revision = key
+            try:
+                stats = fetch(index_id, generation)
+            except Exception:  # noqa: BLE001 - optional stats must not interrupt health and rate sampling
+                stats = {}
+            if stats.get("generation_id") != generation or stats.get("active_revision") != revision:
+                stats = {}
+            snapshots[key] = (now, stats)
+
+        self._index_snapshots = snapshots
+        for key, gauges in missing.items():
+            if key not in snapshots:
+                continue
+            stats = snapshots[key][1]
+            size = _number(stats.get("index_size_bytes"))
+            if size is not None:
+                gauges.setdefault("size_bytes", size)
+            documents = _number(stats.get("lucene_document_count"))
+            if documents is not None and "documents" not in gauges:
+                gauges["documents"] = documents
+                deleted = _number(stats.get("deleted_lucene_document_count"))
+                if deleted is not None:
+                    gauges.setdefault("max_documents", documents + deleted)
+
     def _record(self, status: dict[str, Any], now: float) -> None:
         raw = extract(status)
+        self._fill_index_gauges(status, raw, now)
         previous = self._previous_raw
         seconds = now - self._previous_t if self._previous_t is not None else 0.0
         instance, indexes, rpc = derive(raw, previous, seconds)

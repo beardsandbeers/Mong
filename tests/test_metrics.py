@@ -256,6 +256,45 @@ def test_definitions_fetched_only_for_new_revisions() -> None:
     assert len(calls) == 2
 
 
+def test_missing_index_gauges_use_cached_live_generation_stats() -> None:
+    clock = FakeClock()
+    calls: list[tuple[str, str]] = []
+    status = _status()
+    status["metrics"] = [_metric("index.stats.numLuceneDocs", _index_labels(), value=18)]
+    index = status["indexes"][0]
+    index["queryable"] = True
+
+    def snapshot(index_id: str, generation_id: str) -> dict[str, Any]:
+        calls.append((index_id, generation_id))
+        return {
+            "generation_id": GEN,
+            "active_revision": 1,
+            "lucene_document_count": 0,
+            "deleted_lucene_document_count": 0,
+            "index_size_bytes": 0,
+        }
+
+    sampler = MetricsSampler(lambda: status, fetch_index_stats=snapshot, clock=clock)
+    _run(sampler, clock, 1)
+    summary = sampler.summary()
+    assert summary["indexes"][0]["metrics"]["documents"] == 18
+    assert summary["indexes"][0]["metrics"]["size_bytes"] == 0
+    assert summary["instance"]["size_bytes"] == 0
+
+    status["metrics"] = []
+    _run(sampler, clock, 1)
+    assert calls == [(INDEX_ID, GEN)]
+    measured = sampler.series()["samples"][-1]["indexes"][INDEX_ID]
+    assert measured["documents"] == measured["max_documents"] == measured["size_bytes"] == 0
+    assert measured["segments"] is None
+    assert measured["qps"] is None
+
+    index["generation_id"] = "new-generation"
+    _run(sampler, clock, 1)
+    assert calls[-1] == (INDEX_ID, "new-generation")
+    assert sampler.summary()["indexes"][0]["metrics"]["size_bytes"] is None
+
+
 def test_metrics_routes(monkeypatch) -> None:
     from mong.web import api as web_api
     from mong.web.app import create_app

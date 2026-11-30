@@ -18,6 +18,9 @@ service = SearchService()
 sampler = MetricsSampler(
     lambda: service.status(include_metrics=True),
     fetch_indexes=lambda: service.list_index_definitions(),
+    fetch_index_stats=lambda index_id, generation_id: service.index_stats(
+        index_id, generation_id=generation_id, timeout=1.0
+    ),
 )
 jobs = JobManager(service)
 
