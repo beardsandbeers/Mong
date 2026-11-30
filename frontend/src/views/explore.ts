@@ -15,7 +15,7 @@ import { startJob } from "../lib/actions";
 import { track } from "../lib/activity";
 import { api, errorMessage } from "../lib/api";
 import { capabilities, type Capabilities } from "../lib/capabilities";
-import { originLabel } from "../lib/origin";
+import { indexLabel, originLabel } from "../lib/origin";
 import { download, toCsv, toNdjson } from "../lib/csv";
 import { columnsFor, displayValue, getPath, prettyJson, sortValue } from "../lib/ejson";
 import { addFacetToQuery, asDocument, facetFields, FACET_TEMPLATES, facetValue, matchCount, readFacets, type FacetResult } from "../lib/facets";
@@ -23,7 +23,7 @@ import { formatMs, formatNumber, pluralize, relativeTime } from "../lib/format";
 import { normalizeHits, type Hit } from "../lib/hits";
 import { navigate } from "../lib/router";
 import { SEARCH_SNIPPETS, VECTOR_SNIPPETS, fieldQuery, type Snippet, type SnippetContext } from "../lib/snippets";
-import { appStore } from "../lib/state";
+import { appStore, indexById, indexByName, indexByReference } from "../lib/state";
 import { capList, load, save } from "../lib/storage";
 import { StoreController } from "../lib/store";
 import type { SummaryIndex } from "../lib/types";
@@ -282,7 +282,7 @@ export class MongExplore extends LightElement {
   }
 
   private get index(): SummaryIndex | undefined {
-    return this.indexes.find((index) => index.name === this.indexName);
+    return indexByReference(this.indexName);
   }
 
   private get caps(): Capabilities {
@@ -325,6 +325,10 @@ export class MongExplore extends LightElement {
     return `${index}|${mode}`;
   }
 
+  private legacyName(index: SummaryIndex | undefined): string | undefined {
+    return index && indexByName(index.name)?.index_id === index.index_id ? index.name : undefined;
+  }
+
   private flushDraft(): void {
     if (!this.draftTimer) return;
     clearTimeout(this.draftTimer);
@@ -349,12 +353,13 @@ export class MongExplore extends LightElement {
   }
 
   /** Switch index and/or mode, keeping a draft per (index, mode). */
-  private select(indexName: string, mode?: Mode, text?: string): void {
+  private select(reference: string, mode?: Mode, text?: string): void {
     this.flushDraft();
     this.pendingRun = false;
     this.pendingField = null;
     this.menu = null;
-    const index = this.indexes.find((item) => item.name === indexName);
+    const index = indexByReference(reference);
+    const indexName = index ? indexLabel(index) : reference;
     const caps = capabilities(index);
     const indexChanged = indexName !== this.indexName;
     let next = mode ?? (indexChanged && this.mode !== "aggregate" ? this.defaultMode(caps) : this.mode);
@@ -372,7 +377,10 @@ export class MongExplore extends LightElement {
     }
     this.indexName = indexName;
     this.mode = next;
-    this.text = text ?? this.drafts[this.draftKey(indexName, next)] ?? (this.fields.length || next !== "search" ? this.defaultText(next) : "");
+    const legacy = this.legacyName(index);
+    this.text = text ?? this.drafts[this.draftKey(indexName, next)]
+      ?? (legacy ? this.drafts[this.draftKey(legacy, next)] : undefined)
+      ?? (this.fields.length || next !== "search" ? this.defaultText(next) : "");
     if (!this.embedded && indexName) {
       this.prefs = { ...this.prefs, index: indexName };
       save(PREFS_KEY, this.prefs);
@@ -394,12 +402,13 @@ export class MongExplore extends LightElement {
     }
     const indexes = this.indexes;
     if (!this.indexName && indexes.length) {
-      const preferred = this.prefs.index && indexes.some((i) => i.name === this.prefs.index) ? this.prefs.index : indexes[0].name;
-      this.select(preferred, MODES.find((mode) => mode === this.params.get("mode")));
+      const preferred = indexByReference(this.prefs.index) ?? indexes[0];
+      this.select(indexLabel(preferred), MODES.find((mode) => mode === this.params.get("mode")));
       this.pendingRun = this.mode === "browse";
     }
     const index = this.index;
     if (index) {
+      this.indexName = indexLabel(index);
       const key = `${index.index_id}:${index.generation_id ?? ""}:${index.desired_revision ?? ""}`;
       if (key !== this.fieldsKey) {
         this.fieldsKey = key;
@@ -454,8 +463,8 @@ export class MongExplore extends LightElement {
       else text = decoded;
     }
     if (name || mode || text) {
-      const target = name || this.indexName || this.prefs.index || this.indexes[0]?.name || "";
-      const resolvedMode = field ? (capabilities(this.indexes.find((i) => i.name === target)).isVector ? undefined : "search") : (mode ?? undefined);
+      const target = name || this.indexName || this.prefs.index || indexLabel(this.indexes[0]);
+      const resolvedMode = field ? (capabilities(indexByReference(target)).isVector ? undefined : "search") : (mode ?? undefined);
       if (target === this.indexName && resolvedMode === this.mode && text === undefined && !field) return;
       this.select(target, resolvedMode, text);
       this.pendingField = field;
@@ -585,14 +594,14 @@ export class MongExplore extends LightElement {
       this.ranQuery = { index, mode, query };
       if (mode === "aggregate") {
         this.aggregateResult = { facets: readFacets(page.metadata, query), text };
-        void this.syncUrl(index.name, mode, text);
+        void this.syncUrl(indexLabel(index), mode, text);
       }
-      this.remember({ index: index.name, mode, query: text, hits: 0, ms: page.latency_ms ?? e2e, ok: true });
+      this.remember({ index: indexLabel(index), mode, query: text, hits: 0, ms: page.latency_ms ?? e2e, ok: true });
     } catch (error) {
       if (this.controller !== controller || (error as Error)?.name === "AbortError") return;
       this.clearResults();
       this.error = errorMessage(error);
-      this.remember({ index: index.name, mode, query: text, hits: 0, ms: null, ok: false });
+      this.remember({ index: indexLabel(index), mode, query: text, hits: 0, ms: null, ok: false });
     } finally {
       if (this.controller === controller) {
         this.controller = null;
@@ -650,13 +659,13 @@ export class MongExplore extends LightElement {
       this.timings = [{ page: this.pageNo, hits: this.hits.length, e2e, mongot: page.latency_ms ?? null }];
       this.selected = new Set();
       this.ranQuery = { index, mode, query };
-      this.remember({ index: index.name, mode, query: text, hits: this.hits.length, ms: page.latency_ms ?? e2e, ok: true });
-      void this.syncUrl(index.name, mode, text);
+      this.remember({ index: indexLabel(index), mode, query: text, hits: this.hits.length, ms: page.latency_ms ?? e2e, ok: true });
+      void this.syncUrl(indexLabel(index), mode, text);
     } catch (error) {
       if (this.controller !== controller || (error as Error)?.name === "AbortError") return;
       this.clearResults();
       this.error = errorMessage(error);
-      this.remember({ index: index.name, mode, query: text, hits: 0, ms: null, ok: false });
+      this.remember({ index: indexLabel(index), mode, query: text, hits: 0, ms: null, ok: false });
     } finally {
       if (this.controller === controller) {
         this.controller = null;
@@ -734,7 +743,7 @@ export class MongExplore extends LightElement {
   }
 
   private restore(item: { index: string; mode: Mode; query: string }, run = false): void {
-    if (!this.indexes.some((index) => index.name === item.index)) {
+    if (!indexByReference(item.index)) {
       toast(`Index ${item.index} no longer exists.`, "warn");
       return;
     }
@@ -803,13 +812,14 @@ export class MongExplore extends LightElement {
 
   private findSimilar(target: SimilarTarget): void {
     const text = queryText({ path: target.path, queryVector: target.vector, numCandidates: 100, limit: 10 });
+    const index = indexLabel(target.index);
     this.openHit = null;
-    if (this.embedded && target.index.name !== this.indexName) {
-      handoff = { index: target.index.name, mode: "vector", text };
-      navigate("explore", { index: target.index.name, mode: "vector" });
+    if (this.embedded && index !== this.indexName) {
+      handoff = { index, mode: "vector", text };
+      navigate("explore", { index, mode: "vector" });
       return;
     }
-    this.select(target.index.name, "vector", text);
+    this.select(index, "vector", text);
     this.pendingRun = true;
   }
 
@@ -886,11 +896,15 @@ export class MongExplore extends LightElement {
   // ---------------------------------------------------------------------------
 
   private get columnPref(): { pinned: string[]; hidden: string[] } {
-    return this.columnPrefs[this.ranQuery?.index.name ?? this.indexName] ?? { pinned: ["_id"], hidden: [] };
+    const index = this.ranQuery?.index ?? this.index;
+    const legacy = this.legacyName(index);
+    return this.columnPrefs[indexLabel(index) || this.indexName]
+      ?? (legacy ? this.columnPrefs[legacy] : undefined)
+      ?? { pinned: ["_id"], hidden: [] };
   }
 
   private setColumnPref(pref: { pinned: string[]; hidden: string[] }): void {
-    const key = this.ranQuery?.index.name ?? this.indexName;
+    const key = this.ranQuery ? indexLabel(this.ranQuery.index) : this.indexName;
     this.columnPrefs = { ...this.columnPrefs, [key]: pref };
     save(COLUMNS_KEY, this.columnPrefs);
   }
@@ -959,8 +973,10 @@ export class MongExplore extends LightElement {
   }
 
   private indexOptions(): TemplateResult {
-    const option = (index: SummaryIndex) =>
-      html`<option value=${index.name} ?selected=${index.name === this.indexName}>${originLabel(index)} · ${index.name}</option>`;
+    const option = (index: SummaryIndex) => {
+      const label = indexLabel(index);
+      return html`<option value=${label} ?selected=${label === this.indexName}>${originLabel(index)} · ${label}</option>`;
+    };
     const coupled = this.indexes.filter((index) => originLabel(index) === "Coupled");
     if (!coupled.length) return html`${this.indexes.map(option)}`;
     const standalone = this.indexes.filter((index) => originLabel(index) === "Standalone");
@@ -971,8 +987,10 @@ export class MongExplore extends LightElement {
   private renderRail(caps: Capabilities): TemplateResult {
     const filter = this.fieldFilter.trim().toLowerCase();
     const fields = this.fields.filter((field) => !filter || field.path.toLowerCase().includes(filter));
-    const history = this.history.filter((item) => !this.embedded || item.index === this.indexName).slice(0, 25);
-    const saved = this.saved.filter((item) => !this.embedded || item.index === this.indexName);
+    const indexId = this.index?.index_id;
+    const forIndex = (item: { index: string }) => !this.embedded || (indexId !== undefined && indexByReference(item.index)?.index_id === indexId);
+    const history = this.history.filter(forIndex).slice(0, 25);
+    const saved = this.saved.filter(forIndex);
     return html`<aside class="rail">
       ${this.embedded
         ? nothing
@@ -1114,8 +1132,9 @@ export class MongExplore extends LightElement {
               .indexId=${this.index?.index_id ?? ""}
               @input=${() => this.onEditorInput()}
               @run=${() => this.run()}
-              @index-change=${(e: CustomEvent<{ name: string }>) => {
-                if (!this.embedded) this.select(e.detail.name, undefined, this.editor?.value);
+              @index-change=${(e: CustomEvent<{ indexId: string }>) => {
+                const target = indexById(e.detail.indexId);
+                if (!this.embedded && target) this.select(indexLabel(target), undefined, this.editor?.value);
               }}
             ></mong-query-editor>`}
         <div class="row" style="flex-wrap:wrap;gap:12px">
@@ -1287,7 +1306,7 @@ export class MongExplore extends LightElement {
     return html`<div class="card__head query-toolbar">
       <div class="results-meta">
         <h3>Results</h3>
-        ${this.ranQuery && this.ranQuery.index.name !== this.indexName ? html`<span>from ${this.ranQuery.index.name}</span>` : nothing}
+        ${this.ranQuery && this.ranQuery.index.index_id !== this.index?.index_id ? html`<span>from ${indexLabel(this.ranQuery.index)}</span>` : nothing}
       </div>
       <span class="spacer"></span>
       <div class="seg" role="group" aria-label="Result view">

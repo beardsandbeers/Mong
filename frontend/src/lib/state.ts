@@ -1,4 +1,5 @@
 import { api, errorMessage } from "./api";
+import { indexLabel } from "./origin";
 import { load, save } from "./storage";
 import { Store } from "./store";
 import type { Job, MetricsSummary, SummaryIndex } from "./types";
@@ -11,7 +12,7 @@ export interface AppState {
   loaded: boolean;
   connection: Connection;
   connectionError: string | null;
-  /** Names whose index id changed during this browser session (dropped and recreated). */
+  /** Index labels whose id changed during this browser session (dropped and recreated). */
   recreated: string[];
   jobs: Job[];
   /** Jobs this browser started that the server no longer knows (Mong restarted). */
@@ -35,9 +36,10 @@ const seenIds = new Map<string, string>(Object.entries(load<Record<string, strin
 function noteIndexes(indexes: SummaryIndex[]): string[] {
   const recreated = new Set(appStore.value.recreated);
   for (const index of indexes) {
-    const previous = seenIds.get(index.name);
-    if (previous && previous !== index.index_id) recreated.add(index.name);
-    seenIds.set(index.name, index.index_id);
+    const label = indexLabel(index);
+    const previous = seenIds.get(label);
+    if (previous && previous !== index.index_id) recreated.add(label);
+    seenIds.set(label, index.index_id);
   }
   save(SEEN_KEY, Object.fromEntries(seenIds));
   return [...recreated];
@@ -79,6 +81,12 @@ export function indexByName(name: string | null | undefined): SummaryIndex | und
 export function indexById(id: string | null | undefined): SummaryIndex | undefined {
   if (!id) return undefined;
   return appStore.value.indexes.find((index) => index.index_id === id);
+}
+
+export function indexByReference(reference: string | null | undefined, id?: string | null): SummaryIndex | undefined {
+  if (id) return indexById(id);
+  if (!reference) return undefined;
+  return appStore.value.indexes.find((index) => indexLabel(index) === reference) ?? indexByName(reference);
 }
 
 const JOBS_KEY = "jobs";

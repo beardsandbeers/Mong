@@ -5,10 +5,10 @@ import { toast } from "../components/toast";
 import { track } from "../lib/activity";
 import { api, errorMessage } from "../lib/api";
 import { capabilities } from "../lib/capabilities";
-import { originLabel } from "../lib/origin";
+import { indexLabel, originLabel } from "../lib/origin";
 import { prettyJson } from "../lib/ejson";
-import { navigate } from "../lib/router";
-import { appStore, indexByName, refreshSummary } from "../lib/state";
+import { indexHref } from "../lib/router";
+import { appStore, indexByName, indexByReference, refreshSummary } from "../lib/state";
 import { StoreController } from "../lib/store";
 import type { IndexInfo, IndexType } from "../lib/types";
 
@@ -178,12 +178,13 @@ export class MongIndexCreate extends LightElement {
       this.step = 2;
       return;
     }
-    const source = indexByName(this.source);
+    const source = indexByReference(this.source);
     if (!source) {
       this.sourceError = "Choose an index to start from.";
       return;
     }
     this.loadingSource = true;
+    this.source = indexLabel(source);
     try {
       if (template.id === "clone") {
         this.type = source.type;
@@ -245,10 +246,10 @@ export class MongIndexCreate extends LightElement {
     this.creating = true;
     this.error = null;
     try {
-      await track("Create index", name, () => api.createIndex(name, this.type, definition), (index) => `${index.type} index, revision ${index.desired_revision}`);
+      const index = await track("Create index", name, () => api.createIndex(name, this.type, definition), (created) => `${created.type} index, revision ${created.desired_revision}`);
       toast(`Created ${name}. mongot is building it now.`);
       await refreshSummary({ force: true });
-      navigate(["indexes", name]);
+      location.hash = indexHref(index);
     } catch (error) {
       this.error = errorMessage(error);
     } finally {
@@ -340,9 +341,10 @@ export class MongIndexCreate extends LightElement {
               <label for="source-index">${template.id === "clone" ? "Index to clone" : "Search index to read observed fields from"}</label>
               <select id="source-index" .value=${this.source} @change=${(e: Event) => (this.source = (e.target as HTMLSelectElement).value)}>
                 <option value="">Choose an index…</option>
-                ${this.sourceOptions(template.needsSource).map(
-                  (index) => html`<option value=${index.name} ?selected=${index.name === this.source}>${originLabel(index)} · ${index.name}</option>`,
-                )}
+                ${this.sourceOptions(template.needsSource).map((index) => {
+                  const label = indexLabel(index);
+                  return html`<option value=${label} ?selected=${label === this.source}>${originLabel(index)} · ${label}</option>`;
+                })}
               </select>
               ${template.id === "observed"
                 ? html`<div class="hint">Fields only appear once documents containing them have been indexed.</div>`

@@ -6,6 +6,7 @@ import { FieldIndex, loadMappings } from "../editors/fields.js";
 import { api, errorMessage } from "../lib/api";
 import { formatPercent, relativeTime } from "../lib/format";
 import { measureCell, measureValue } from "../lib/measure";
+import { indexLabel } from "../lib/origin";
 import { href } from "../lib/router";
 import type { ByteMeasurement, IndexInfo } from "../lib/types";
 
@@ -315,7 +316,7 @@ export class MongIndexFields extends LightElement {
       render: (row) =>
         row.origin === "group"
           ? nothing
-          : html`<a class="btn ghost sm" href=${href("explore", { index: this.index.name, field: row.path })} title="Start a query on this field">${icon("explore", 12)} Query</a>`,
+          : html`<a class="btn ghost sm" href=${href("explore", { index: indexLabel(this.index), field: row.path })} title="Start a query on this field">${icon("explore", 12)} Query</a>`,
     });
     return cols;
   }

@@ -1,14 +1,14 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { LightElement } from "../components/base";
 import { originBadge } from "../components/index-origin";
-import { originTitle } from "../lib/origin";
+import { indexLabel, originTitle } from "../lib/origin";
 import { icon } from "../components/icons";
 import { statusDot } from "../components/status-pill";
 import { toast } from "../components/toast";
 import { logActivity } from "../lib/activity";
 import { PollController } from "../lib/poll";
-import { href, navigate, RouteController } from "../lib/router";
-import { appStore, refreshJobs, refreshSummary } from "../lib/state";
+import { href, indexHref, RouteController } from "../lib/router";
+import { appStore, indexByReference, refreshJobs, refreshSummary } from "../lib/state";
 import { load, save } from "../lib/storage";
 import { StoreController } from "../lib/store";
 
@@ -115,15 +115,18 @@ export class MongApp extends LightElement {
   }
 
   private crumbs(): TemplateResult {
-    const [first, second, third] = this.router.route.segments;
+    const { segments: [first, second, third], params } = this.router.route;
     const part = (label: string, link?: string) =>
       link ? html`<a href=${link} style="color:inherit">${label}</a>` : html`<span>${label}</span>`;
     const sep = html`<span class="sep">/</span>`;
     if (!first || first === "dashboard") return part("Dashboard");
     if (first === "indexes") {
       if (!second) return part("Indexes");
-      if (second === "new") return html`${part("Indexes", href("indexes"))}${sep}${part("New index")}`;
-      return html`${part("Indexes", href("indexes"))}${sep}${part(second, third ? href(["indexes", second]) : undefined)}${third ? html`${sep}${part(third.charAt(0).toUpperCase() + third.slice(1))}` : nothing}`;
+      const id = params.get("id");
+      if (second === "new" && !id) return html`${part("Indexes", href("indexes"))}${sep}${part("New index")}`;
+      const index = indexByReference(second, id);
+      const label = index ? indexLabel(index) : second;
+      return html`${part("Indexes", href("indexes"))}${sep}${part(label, third ? href(["indexes", second], { id }) : undefined)}${third ? html`${sep}${part(third.charAt(0).toUpperCase() + third.slice(1))}` : nothing}`;
     }
     if (first === "explore") return part("Explore");
     if (first === "activity") return part("Activity");
@@ -139,10 +142,10 @@ export class MongApp extends LightElement {
         return html`<mong-dashboard></mong-dashboard>`;
       case "indexes":
         if (!second) return html`<mong-indexes></mong-indexes>`;
-        if (second === "new") {
+        if (second === "new" && !params.get("id")) {
           return html`<mong-index-create .from=${params.get("from") ?? ""} .template=${params.get("template") ?? ""}></mong-index-create>`;
         }
-        return html`<mong-index-detail .name=${second} .tab=${third ?? "overview"}></mong-index-detail>`;
+        return html`<mong-index-detail .name=${second} .indexId=${params.get("id") ?? ""} .tab=${third ?? "overview"}></mong-index-detail>`;
       case "explore":
         return html`<mong-explore .params=${params}></mong-explore>`;
       case "activity":
@@ -194,7 +197,10 @@ export class MongApp extends LightElement {
     const { indexes, jobs } = this.app.value;
     const section = this.section();
     const activeJobs = jobs.filter((job) => job.state === "running" || job.state === "queued").length;
-    const currentIndex = section === "indexes" ? this.router.route.segments[1] : this.router.route.params.get("index");
+    const { segments, params } = this.router.route;
+    const currentIndex = section === "indexes"
+      ? (segments[1] !== "new" || params.has("id") ? indexByReference(segments[1], params.get("id")) : undefined)
+      : indexByReference(params.get("index"));
     return html`
       <aside class="sidebar">
         <a class="brand" href="#/" style="text-decoration:none;color:inherit">
@@ -212,11 +218,11 @@ export class MongApp extends LightElement {
           </div>
           ${indexes.map(
             (index) => html`<a
-              class="nav__index ${currentIndex === index.name ? "active" : ""}"
-              href=${href(["indexes", index.name])}
+              class="nav__index ${currentIndex?.index_id === index.index_id ? "active" : ""}"
+              href=${indexHref(index)}
               title=${`${index.type}. ${originTitle(index)}`}
             >
-              ${statusDot(index)}<span class="ellipsis">${index.name}</span>${originBadge(index)}
+              ${statusDot(index)}<span class="ellipsis">${indexLabel(index)}</span>${originBadge(index)}
             </a>`,
           )}
         </nav>
@@ -264,7 +270,3 @@ export class MongApp extends LightElement {
 }
 
 customElements.define("mong-app", MongApp);
-
-export function goToIndex(name: string, tab?: string): void {
-  navigate(tab ? ["indexes", name, tab] : ["indexes", name]);
-}

@@ -1,6 +1,7 @@
 import { html, nothing } from "lit";
 import { api, errorMessage } from "../lib/api";
 import { formatNumber, relativeTime } from "../lib/format";
+import { indexHref } from "../lib/router";
 import { appStore, dismissLostJob, refreshJobs } from "../lib/state";
 import { StoreController } from "../lib/store";
 import type { Job } from "../lib/types";
@@ -76,7 +77,7 @@ export class MongJobsPanel extends LightElement {
         <span class="pill" data-tone=${STATE_TONE[state] ?? "neutral"}>${state}</span>
       </div>
       <div class="row between small muted">
-        <a href=${`#/indexes/${encodeURIComponent(job.index_name)}`}>${job.index_name}</a>
+        <a href=${indexHref({ name: job.index_name, index_id: job.index_id })}>${job.index_name}</a>
         <span>${relativeTime(job.created_at)}</span>
       </div>
       ${lost

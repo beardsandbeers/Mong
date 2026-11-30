@@ -8,7 +8,7 @@ import { dropIndexFlow } from "../lib/actions";
 import { capabilities } from "../lib/capabilities";
 import { indexLabel, isCoupled } from "../lib/origin";
 import { formatBytes, formatMs, formatNumber, formatRate } from "../lib/format";
-import { href, navigate } from "../lib/router";
+import { href, indexHref } from "../lib/router";
 import { appStore } from "../lib/state";
 import { load, save } from "../lib/storage";
 import { StoreController } from "../lib/store";
@@ -81,9 +81,9 @@ export class MongIndexes extends LightElement {
         key: "name",
         label: "Name",
         pinned: true,
-        render: (row) => html`<a href=${href(["indexes", row.name])} @click=${(e: Event) => e.stopPropagation()}>${indexLabel(row)}</a>
+        render: (row) => html`<a href=${indexHref(row)} @click=${(e: Event) => e.stopPropagation()}>${indexLabel(row)}</a>
           ${originBadge(row)}
-          ${this.app.value.recreated.includes(row.name)
+          ${this.app.value.recreated.includes(indexLabel(row))
             ? html`<span class="badge" title="Dropped and recreated during this session; saved queries and history may refer to the old index">recreated</span>`
             : nothing}`,
       },
@@ -164,11 +164,11 @@ export class MongIndexes extends LightElement {
         sortable: false,
         align: "right",
         render: (row) => html`<span class="row" style="justify-content:flex-end;flex-wrap:nowrap" @click=${(e: Event) => e.stopPropagation()}>
-          <a class="btn ghost sm" href=${href("explore", { index: row.name })} title="Query this index">${icon("explore", 14)} Query</a>
+          <a class="btn ghost sm" href=${href("explore", { index: indexLabel(row) })} title="Query this index">${icon("explore", 14)} Query</a>
           ${capabilities(row).readOnly
             ? nothing
-            : html`<a class="btn ghost sm icon" href=${href(["indexes", row.name, "storage"])} title="Storage statistics">${icon("database", 14)}</a>`}
-          <a class="btn ghost sm icon" href=${href(["indexes", "new"], { from: row.name })} title="Clone into a new standalone index">${icon("copy", 14)}</a>
+            : html`<a class="btn ghost sm icon" href=${indexHref(row, "storage")} title="Storage statistics">${icon("database", 14)}</a>`}
+          <a class="btn ghost sm icon" href=${href(["indexes", "new"], { from: indexLabel(row) })} title="Clone into a new standalone index">${icon("copy", 14)}</a>
           ${capabilities(row).readOnly
             ? nothing
             : html`<button class="btn ghost sm icon" title="Drop index" style="color:var(--danger)" @click=${() => dropIndexFlow(row)}>${icon("trash", 14)}</button>`}
@@ -263,7 +263,7 @@ export class MongIndexes extends LightElement {
                 sort-key="name"
                 .maxHeight=${680}
                 empty-text=${loaded ? "No indexes match these filters" : "Loading…"}
-                @row-click=${(e: CustomEvent<SummaryIndex>) => navigate(["indexes", e.detail.name])}
+                @row-click=${(e: CustomEvent<SummaryIndex>) => (location.hash = indexHref(e.detail))}
               ></mong-data-table>`}
         </div>
       </section>

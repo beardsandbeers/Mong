@@ -3,7 +3,7 @@ import { LightElement } from "../components/base";
 import type { ChartSeries } from "../components/chart";
 import type { Column } from "../components/data-table";
 import { originBadge } from "../components/index-origin";
-import { originLabel } from "../lib/origin";
+import { indexLabel, originLabel } from "../lib/origin";
 import { icon } from "../components/icons";
 import { indexStatus, statusPill } from "../components/status-pill";
 import { capabilities } from "../lib/capabilities";
@@ -18,7 +18,7 @@ import {
   isNum,
   relativeTime,
 } from "../lib/format";
-import { href, navigate } from "../lib/router";
+import { indexHref } from "../lib/router";
 import {
   indexValues,
   instanceValues,
@@ -47,7 +47,7 @@ export function alertList(alerts: Alert[], options: { linkIndexes?: boolean } = 
           <div class="small muted">${alert.detail}</div>
         </div>`;
       return linkIndexes && alert.index_name
-        ? html`<a href=${href(["indexes", alert.index_name])}>${body}${icon("chevronRight", 14)}</a>`
+        ? html`<a href=${indexHref({ name: alert.index_name, index_id: alert.index_id ?? "" })}>${body}${icon("chevronRight", 14)}</a>`
         : html`<div>${body}</div>`;
     })}
   </div>`;
@@ -178,7 +178,7 @@ export class MongDashboard extends LightElement {
         key: "name",
         label: "Index",
         pinned: true,
-        render: (row) => html`<a href=${href(["indexes", row.name])} @click=${(e: Event) => e.stopPropagation()}>${row.name}</a>
+        render: (row) => html`<a href=${indexHref(row)} @click=${(e: Event) => e.stopPropagation()}>${indexLabel(row)}</a>
           ${originBadge(row)}
           ${row.type === "VECTOR_SEARCH" ? html`<span class="badge">vector</span>` : nothing}`,
       },
@@ -427,7 +427,7 @@ export class MongDashboard extends LightElement {
                 clickable
                 sort-key="name"
                 empty-text=${loaded ? "No indexes" : "Loading…"}
-                @row-click=${(e: CustomEvent<SummaryIndex>) => navigate(["indexes", e.detail.name])}
+                @row-click=${(e: CustomEvent<SummaryIndex>) => (location.hash = indexHref(e.detail))}
               ></mong-data-table>`}
         </div>
       </section>

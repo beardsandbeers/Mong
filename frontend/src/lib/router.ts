@@ -1,4 +1,5 @@
 import type { ReactiveController, ReactiveControllerHost } from "lit";
+import type { IndexInfo } from "./types";
 
 export interface Route {
   segments: string[];
@@ -37,6 +38,12 @@ export function href(segments: string[] | string, params?: Record<string, ParamV
   }
   const query = search.toString();
   return `#/${path}${query ? `?${query}` : ""}`;
+}
+
+export function indexHref(index: Pick<IndexInfo, "name" | "index_id">, tab?: string): string {
+  const path = ["indexes", index.name];
+  if (tab && tab !== "overview") path.push(tab);
+  return href(path, { id: index.index_id });
 }
 
 export function navigate(

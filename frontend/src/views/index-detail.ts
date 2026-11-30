@@ -9,14 +9,14 @@ import { toast } from "../components/toast";
 import { track } from "../lib/activity";
 import { api, ApiError, errorMessage } from "../lib/api";
 import { capabilities, namespaceOf, replicated } from "../lib/capabilities";
-import { originLabel, originTitle } from "../lib/origin";
+import { indexLabel, originLabel, originTitle } from "../lib/origin";
 import { download } from "../lib/csv";
 import { canonicalJson, collapseContext, diffLines } from "../lib/diff";
 import { prettyJson } from "../lib/ejson";
 import { formatBytes, formatMs, formatNumber, formatPercent, formatRate, isNum } from "../lib/format";
-import { href, navigate } from "../lib/router";
+import { href, indexHref } from "../lib/router";
 import { indexValues, SeriesController, times, WINDOWS, windowSeconds } from "../lib/series";
-import { appStore, indexByName, refreshSummary } from "../lib/state";
+import { appStore, indexByReference, refreshSummary } from "../lib/state";
 import { load, save } from "../lib/storage";
 import { StoreController } from "../lib/store";
 import type { SummaryIndex, UpdateMode } from "../lib/types";
@@ -46,6 +46,7 @@ type DefinitionEditor = HTMLElement & {
 export class MongIndexDetail extends LightElement {
   static properties = {
     name: { type: String },
+    indexId: { type: String },
     tab: { type: String },
     windowId: { state: true },
     draft: { state: true },
@@ -56,6 +57,7 @@ export class MongIndexDetail extends LightElement {
     updateMode: { state: true },
   };
   declare name: string;
+  declare indexId: string;
   declare tab: string;
   declare windowId: string;
   declare draft: string;
@@ -72,6 +74,7 @@ export class MongIndexDetail extends LightElement {
   constructor() {
     super();
     this.name = "";
+    this.indexId = "";
     this.tab = "overview";
     this.windowId = load("index.window", "15m");
     this.draft = "";
@@ -83,7 +86,7 @@ export class MongIndexDetail extends LightElement {
   }
 
   private get index(): SummaryIndex | undefined {
-    return indexByName(this.name);
+    return indexByReference(this.name, this.indexId);
   }
 
   protected willUpdate(_changed: PropertyValues): void {
@@ -102,15 +105,12 @@ export class MongIndexDetail extends LightElement {
     this.defError = null;
   }
 
-  private setTab(tab: string): void {
-    navigate(tab === "overview" ? ["indexes", this.name] : ["indexes", this.name, tab]);
-  }
-
   // ----- header -----
 
   private header(index: SummaryIndex): TemplateResult {
     const caps = capabilities(index);
-    const recreated = this.app.value.recreated.includes(index.name);
+    const label = indexLabel(index);
+    const recreated = this.app.value.recreated.includes(label);
     return html`<div class="page__head">
       <div class="page__title">
         <div class="row">
@@ -128,8 +128,8 @@ export class MongIndexDetail extends LightElement {
         </div>
       </div>
       <div class="page__actions">
-        <a class="btn" href=${href("explore", { index: index.name })}>${icon("explore")} Query</a>
-        <a class="btn secondary" href=${href(["indexes", "new"], { from: index.name })} title="Copy the definition into a new standalone index">${icon("copy")} Clone</a>
+        <a class="btn" href=${href("explore", { index: label })}>${icon("explore")} Query</a>
+        <a class="btn secondary" href=${href(["indexes", "new"], { from: label })} title="Copy the definition into a new standalone index">${icon("copy")} Clone</a>
         <button class="btn secondary icon" title="Refresh" @click=${() => this.refresh()}>${icon("refresh")}</button>
       </div>
     </div>`;
@@ -593,7 +593,7 @@ export class MongIndexDetail extends LightElement {
       case "storage":
         return html`<mong-index-storage .index=${index}></mong-index-storage>`;
       case "data":
-        return html`<mong-explore .params=${new URLSearchParams({ index: index.name })} .embedded=${true}></mong-explore>`;
+        return html`<mong-explore .params=${new URLSearchParams({ index: indexLabel(index) })} .embedded=${true}></mong-explore>`;
       case "danger":
         return html`<mong-index-danger .index=${index}></mong-index-danger>`;
       default:
@@ -608,8 +608,8 @@ export class MongIndexDetail extends LightElement {
       return html`<div class="page">
         ${loaded
           ? html`<mong-empty
-              heading=${`No index named ${this.name}`}
-              .message=${"It may have been dropped, or the name is misspelled."}
+              heading=${`Index ${this.name} not found`}
+              .message=${"It may have been dropped, or the address may be outdated."}
               .action=${html`<a class="btn" href="#/indexes">See all indexes</a>`}
               glyph="layers"
             ></mong-empty>`
@@ -619,7 +619,7 @@ export class MongIndexDetail extends LightElement {
     const tab = (tabsFor(index) as readonly string[]).includes(this.tab) ? this.tab : "overview";
     return html`<div class="page">
       ${this.header(index)}
-      <mong-tabs .tabs=${this.tabs(index)} .active=${tab} @tab-change=${(e: CustomEvent<string>) => this.setTab(e.detail)}></mong-tabs>
+      <mong-tabs .tabs=${this.tabs(index)} .active=${tab} @tab-change=${(e: CustomEvent<string>) => (location.hash = indexHref(index, e.detail))}></mong-tabs>
       ${this.panel(index, tab)}
     </div>`;
   }
